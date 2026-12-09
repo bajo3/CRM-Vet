@@ -17,6 +17,11 @@ export default function LoginPage() {
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <LoginForm />
+          <div className="mt-4 text-center">
+            <Link href="/recuperar" className="text-sm text-slate-500 hover:text-brand-700 hover:underline">
+              ¿Olvidaste tu contraseña?
+            </Link>
+          </div>
         </div>
         <p className="mt-4 text-center text-sm text-slate-500">
           ¿Sos una clínica nueva?{" "}

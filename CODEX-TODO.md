@@ -745,6 +745,22 @@ Supabase respondía "tenant/user not found" (proyecto pausado). Hay que restaura
    arqueo, portal del dueño, campañas, AFIP.
 6. Los de la sesión 24/09 que sigan abiertos (activar Zernio en producción, plantillas, cobro).
 
+## Sesión 09/12/2026 — listo para vender (código)
+
+- **Recuperar contraseña** sin proveedor de email: `/recuperar` (link "¿Olvidaste tu contraseña?" en el login)
+  explica que el equipo se la pide al dueño/a (Configuración → Equipo) y que el dueño/a escribe a soporte. El
+  superadmin genera una contraseña temporal desde `/admin/clinicas` (`resetOwnerPassword`, se muestra una sola
+  vez). Si más adelante se suma un proveedor de email, reemplazar por un link de reseteo autoservicio.
+- **Términos y privacidad**: `/terminos` y `/privacidad` (grupo `src/app/(legal)`, Ley 25.326). El registro
+  exige aceptarlos y guarda `User.termsAcceptedAt` (migración `20261209120000_user_terms_accepted_at`, aplicada).
+  Falta que los revise un abogado y agregar razón social/CUIT.
+- **Contacto de soporte**: variable `SUPPORT_WHATSAPP` (número con código de país). Se usa en /recuperar,
+  legales y el pie de la landing. Las páginas son estáticas: cambiarla requiere redeploy.
+- **Landing**: se sacó el paso del QR (Baileys ya no existe) y se sumaron ventas/caja/stock, reserva online y reportes.
+- **WhatsApp**: `ZERNIO_WEBHOOK_SECRET` cargado en Vercel (producción) y webhook `crm-vet-whatsapp` registrado en
+  Zernio. Falta: conectar un número real y probar bot + recordatorio (Direct Send), y revisar las variables del
+  worker en Railway (`ZERNIO_API_KEY`, `REMINDER_PROVIDER=outbox`).
+
 ## Cómo correr todo
 
 ```bash

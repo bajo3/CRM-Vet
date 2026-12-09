@@ -134,6 +134,8 @@ model User {
   email                 String                 @unique
   passwordHash          String?
   licenseNumber         String?
+  /// Cuándo aceptó los términos y la política de privacidad (al registrar su clínica).
+  termsAcceptedAt       DateTime?
   /// Cuenta de plataforma (no ligada a ninguna clínica) que puede aprobar/rechazar altas nuevas
   /// desde `/admin/clinicas`. No es un `Role` de `ClinicMember` porque opera por encima de todas
   /// las clínicas, no dentro de una.

@@ -4,7 +4,7 @@ import { jwtVerify } from "jose";
 
 const COOKIE_NAME = "vetcrm_session";
 const LANDING_ROUTE = "/bienvenida";
-const PUBLIC_ROUTES = new Set(["/login", "/registro", LANDING_ROUTE]);
+const PUBLIC_ROUTES = new Set(["/login", "/registro", "/recuperar", "/terminos", "/privacidad", LANDING_ROUTE]);
 // Páginas públicas de reserva online de cada clínica (`/reservar/<slug>`).
 const PUBLIC_PREFIXES = ["/reservar/"];
 

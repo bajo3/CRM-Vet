@@ -69,7 +69,7 @@ export async function registerClinic(input: RegisterClinicInput): Promise<Regist
           create: {
             role: "OWNER",
             active: true,
-            user: { create: { name: parsed.data.name, email, passwordHash } },
+            user: { create: { name: parsed.data.name, email, passwordHash, termsAcceptedAt: new Date() } },
           },
         },
       },

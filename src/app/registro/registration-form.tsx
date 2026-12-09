@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { registerClinicSchema, type RegisterClinicInput } from "@/lib/validation/clinic-registration";
@@ -20,7 +21,7 @@ export function RegistrationForm() {
     formState: { errors },
   } = useForm<RegisterClinicInput>({
     resolver: zodResolver(registerClinicSchema),
-    defaultValues: { clinicName: "", clinicPhone: "", name: "", email: "", password: "", confirmPassword: "" },
+    defaultValues: { clinicName: "", clinicPhone: "", name: "", email: "", password: "", confirmPassword: "", acceptTerms: false },
   });
 
   const onSubmit = (data: RegisterClinicInput) => {
@@ -115,6 +116,19 @@ export function RegistrationForm() {
           {...register("confirmPassword")}
         />
         {errors.confirmPassword && <p className="mt-1 text-xs text-rose-600">{errors.confirmPassword.message}</p>}
+      </div>
+
+      <div>
+        <label htmlFor="registro-7" className="flex items-start gap-2.5 text-sm leading-5 text-slate-600">
+          <input id="registro-7" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-600" {...register("acceptTerms")} />
+          <span>
+            Acepto los{" "}
+            <Link href="/terminos" target="_blank" className="font-medium text-brand-700 hover:underline">términos y condiciones</Link>{" "}
+            y la{" "}
+            <Link href="/privacidad" target="_blank" className="font-medium text-brand-700 hover:underline">política de privacidad</Link>.
+          </span>
+        </label>
+        {errors.acceptTerms && <p className="mt-1 text-xs text-rose-600">{errors.acceptTerms.message}</p>}
       </div>
 
       {formError && <p className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700">{formError}</p>}

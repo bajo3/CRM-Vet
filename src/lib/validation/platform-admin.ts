@@ -10,3 +10,8 @@ export const rejectClinicSchema = z.object({
   reason: z.string().trim().max(500).optional(),
 });
 export type RejectClinicInput = z.infer<typeof rejectClinicSchema>;
+
+export const resetOwnerPasswordSchema = z.object({
+  clinicId: z.string().min(1),
+});
+export type ResetOwnerPasswordInput = z.infer<typeof resetOwnerPasswordSchema>;

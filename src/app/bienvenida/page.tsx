@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
+import { getSupportWhatsappUrl } from "@/lib/support";
 import {
   PawPrint,
   CalendarClock,
@@ -8,7 +9,10 @@ import {
   ClipboardList,
   FileText,
   Users,
-  QrCode,
+  MessageCircle,
+  Wallet,
+  Globe,
+  BarChart3,
   UserPlus,
   Sparkles,
   ShieldCheck,
@@ -50,6 +54,21 @@ const FEATURES = [
     description: "Generá documentos profesionales con el logo de tu clínica en segundos.",
   },
   {
+    icon: Wallet,
+    title: "Ventas, caja y stock",
+    description: "Cobrá consultas y productos, controlá el efectivo del día, las cuentas corrientes y el stock con vencimientos.",
+  },
+  {
+    icon: Globe,
+    title: "Reserva online de turnos",
+    description: "Compartí un link y tus clientes sacan turno solos, con los horarios reales de tu agenda.",
+  },
+  {
+    icon: BarChart3,
+    title: "Reportes del negocio",
+    description: "Turnos, ausencias, ventas y clientes nuevos del último mes, trimestre o año, de un vistazo.",
+  },
+  {
     icon: Users,
     title: "Equipo con roles y permisos",
     description: "Sumá a todo el equipo con el nivel de acceso que le corresponde a cada uno/a.",
@@ -63,9 +82,9 @@ const STEPS = [
     description: "Completás el alta en un par de minutos.",
   },
   {
-    icon: QrCode,
-    title: "Vinculás el WhatsApp de la veterinaria",
-    description: "Escaneás un código QR una sola vez y listo.",
+    icon: MessageCircle,
+    title: "Conectás el WhatsApp de la veterinaria",
+    description: "Con la API oficial de WhatsApp, desde tu cuenta de Facebook, en unos minutos. Seguís usando WhatsApp Business en el celular.",
   },
   {
     icon: Sparkles,
@@ -93,6 +112,8 @@ const TRUST_POINTS = [
 ];
 
 export default function BienvenidaPage() {
+  const supportUrl = getSupportWhatsappUrl("Hola, quiero saber más sobre Vet Simple para mi veterinaria.");
+
   return (
     <main className="bg-background text-slate-900">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-6 sm:px-7 lg:px-10">
@@ -144,7 +165,7 @@ export default function BienvenidaPage() {
       <section className="mx-auto max-w-6xl px-4 py-10 sm:px-7 lg:px-10">
         <div className="mb-10 text-center">
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Todo lo que necesita tu veterinaria</h2>
-          <p className="mt-3 text-sm text-slate-500 sm:text-base">Una sola herramienta para la agenda, los clientes y la comunicación por WhatsApp.</p>
+          <p className="mt-3 text-sm text-slate-500 sm:text-base">Una sola herramienta para la agenda, los clientes, las ventas y la comunicación por WhatsApp.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {FEATURES.map((feature) => (
@@ -226,6 +247,15 @@ export default function BienvenidaPage() {
             </span>
             <span>Vet Simple</span>
           </div>
+          <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            {supportUrl && (
+              <a href={supportUrl} target="_blank" rel="noopener noreferrer" className="hover:text-brand-700">
+                Contacto
+              </a>
+            )}
+            <Link href="/terminos" className="hover:text-brand-700">Términos</Link>
+            <Link href="/privacidad" className="hover:text-brand-700">Privacidad</Link>
+          </nav>
           <p>© {new Date().getFullYear()} Vet Simple. Hecho para veterinarias.</p>
         </div>
       </footer>

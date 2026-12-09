@@ -2,8 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Loader2, MessageCircle, X } from "lucide-react";
-import { approveClinic, rejectClinic } from "@/lib/actions/platform-admin";
+import { Check, KeyRound, Loader2, MessageCircle, X } from "lucide-react";
+import { approveClinic, rejectClinic, resetOwnerPassword } from "@/lib/actions/platform-admin";
 
 type ClinicRow = {
   id: string;
@@ -199,10 +199,79 @@ export function DecidedClinicRow({ clinic }: { clinic: ClinicRow }) {
         </div>
       )}
       {clinic.status === "APPROVED" && (
-        <p className="mt-2 flex items-center gap-1.5 border-t border-slate-100 pt-2 text-xs text-slate-500">
-          <MessageCircle size={13} />
-          WhatsApp: {clinic.whatsappConnected ? "conectado (oficial vía Zernio)" : "sin conectar"}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+          <p className="flex items-center gap-1.5 text-xs text-slate-500">
+            <MessageCircle size={13} />
+            WhatsApp: {clinic.whatsappConnected ? "conectado (oficial vía Zernio)" : "sin conectar"}
+          </p>
+          <OwnerPasswordReset clinicId={clinic.id} ownerName={clinic.ownerName} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** El dueño/a se olvidó la contraseña: se le genera una temporal para dictársela (se muestra una sola vez). */
+function OwnerPasswordReset({ clinicId, ownerName }: { clinicId: string; ownerName: string | null }) {
+  const [isPending, startTransition] = useTransition();
+  const [confirming, setConfirming] = useState(false);
+  const [result, setResult] = useState<{ tempPassword: string; ownerEmail: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const onReset = () => {
+    setError(null);
+    startTransition(async () => {
+      const response = await resetOwnerPassword({ clinicId });
+      setConfirming(false);
+      if (!response.ok) { setError(response.message); return; }
+      setResult({ tempPassword: response.tempPassword, ownerEmail: response.ownerEmail });
+    });
+  };
+
+  if (result) {
+    return (
+      <div className="w-full rounded-xl bg-amber-50 p-3 text-xs text-amber-900">
+        <p>
+          Contraseña temporal de <span className="font-medium">{result.ownerEmail}</span>:{" "}
+          <code className="rounded bg-white px-1.5 py-0.5 font-mono text-sm font-semibold">{result.tempPassword}</code>
         </p>
+        <p className="mt-1 text-amber-800">Pasásela a la persona y pedile que la cambie desde Mi cuenta. No se vuelve a mostrar.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {error && <span className="text-xs text-rose-600">{error}</span>}
+      {confirming ? (
+        <>
+          <span className="text-xs text-slate-600">¿Cambiar la contraseña de {ownerName ?? "el dueño/a"}?</span>
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={isPending}
+            className="flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            {isPending && <Loader2 size={13} className="animate-spin" />}
+            Sí, generar
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirming(false)}
+            className="flex h-8 items-center rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          >
+            Cancelar
+          </button>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+        >
+          <KeyRound size={13} />
+          Restablecer contraseña del dueño/a
+        </button>
       )}
     </div>
   );
