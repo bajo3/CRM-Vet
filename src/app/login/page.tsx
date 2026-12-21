@@ -29,6 +29,12 @@ export default function LoginPage() {
             Registrate acá
           </Link>
         </p>
+        <p className="mt-6 text-center text-xs text-slate-400">
+          Desarrollado por{" "}
+          <a href="https://www.nodvanta.com" target="_blank" rel="noopener noreferrer" className="hover:text-slate-600 hover:underline">
+            Nodvanta
+          </a>
+        </p>
       </div>
     </main>
   );

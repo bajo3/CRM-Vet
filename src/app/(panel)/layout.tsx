@@ -63,6 +63,12 @@ export default async function PanelLayout({ children }: { children: React.ReactN
             </button>
           </form>
         </div>
+        <p className="mt-3 px-1.5 text-[11px] text-slate-500">
+          Desarrollado por{" "}
+          <a href="https://www.nodvanta.com" target="_blank" rel="noopener noreferrer" className="hover:text-slate-300 hover:underline">
+            Nodvanta
+          </a>
+        </p>
       </aside>
 
       <div className="flex min-h-screen flex-col pb-16 lg:pb-0">
