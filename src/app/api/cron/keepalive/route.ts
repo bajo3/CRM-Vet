@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/lib/prisma";
+import { refreshDemoDates } from "@/lib/services/demo-dates";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,10 @@ export async function GET() {
   try {
     const beatAt = new Date();
     await getPrisma().heartbeat.upsert({ where: { id: "keepalive" }, create: { id: "keepalive", beatAt }, update: { beatAt } });
+    // De paso, mantiene la agenda de la demo con turnos próximos. Si falla, el latido ya quedó.
+    await refreshDemoDates(beatAt).catch((error) => {
+      console.error("No se pudieron actualizar las fechas de la demo", { code: error instanceof Error ? error.message : "UNKNOWN" });
+    });
     return NextResponse.json({ ok: true, beatAt });
   } catch {
     return NextResponse.json({ ok: false }, { status: 503 });

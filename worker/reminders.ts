@@ -1,9 +1,6 @@
 import "dotenv/config";
 import pino from "pino";
-import { processDueReminders } from "../src/lib/services/reminders";
-import { getPrisma } from "../src/lib/prisma";
-import { processDueScheduledMessages } from "../src/lib/services/scheduled-messages";
-import { dispatchAllZernioOutboxes } from "../src/lib/services/zernio-outbox";
+import { runMessageSweep } from "../src/lib/services/message-sweep";
 import { MockWhatsAppProvider, OutboxWhatsAppProvider, type WhatsAppProvider } from "../src/lib/services/whatsapp-provider";
 
 const INTERVAL_MS = 60_000;
@@ -17,24 +14,10 @@ const provider: WhatsAppProvider = providerName === "outbox" ? new OutboxWhatsAp
 logger.info({ provider: providerName }, "Proveedor de WhatsApp para recordatorios");
 
 async function runOnce() {
-  const result = await processDueReminders(provider);
-  const total = Object.values(result).reduce((sum, value) => sum + value, 0);
-  if (total > 0) logger.info(result, "Recordatorios procesados");
-  else logger.debug("Sin recordatorios vencidos");
-
-  // Mismo poll de 60s, misma instancia de `provider`: los mensajes programados a mano desde
-  // /mensajes usan el mismo mecanismo de entrega que los recordatorios automáticos, así que no
-  // hace falta un segundo servicio de Railway para esto.
-  const scheduledResult = await processDueScheduledMessages(provider);
-  const scheduledTotal = Object.values(scheduledResult).reduce((sum, value) => sum + value, 0);
-  if (scheduledTotal > 0) logger.info(scheduledResult, "Mensajes programados procesados");
-  else logger.debug("Sin mensajes programados vencidos");
-
-  // Envía lo pendiente de la outbox por Zernio (recordatorios recién encolados y reintentos).
-  const zernioResult = await dispatchAllZernioOutboxes(getPrisma());
-  if (zernioResult.sent + zernioResult.failed > 0) logger.info(zernioResult, "Salientes enviados por Zernio");
-
-  return result;
+  const { reminders, scheduled, outbox } = await runMessageSweep(provider);
+  const total = [reminders, scheduled, outbox].flatMap((result) => Object.values(result)).reduce((sum, value) => sum + value, 0);
+  if (total > 0) logger.info({ reminders, scheduled, outbox }, "Mensajes procesados");
+  else logger.debug("Sin mensajes pendientes");
 }
 
 async function main() {

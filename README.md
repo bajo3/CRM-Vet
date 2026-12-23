@@ -137,7 +137,9 @@ toca clientes/mascotas/conversaciones que no matcheen esa lista.
 `worker/reminders.ts` procesa los recordatorios vencidos (turnos próximos a 24hs y controles médicos por vencer) contra `processDueReminders` en `src/lib/services/reminders.ts`. El proveedor de WhatsApp se elige con la variable `REMINDER_PROVIDER` (ver `.env.example`):
 
 - `mock` (default, desarrollo): `MockWhatsAppProvider` no envía nada real, solo genera un id y deja un log sin datos sensibles.
-- `outbox` (producción): `OutboxWhatsAppProvider` encola el mensaje como `WhatsappMessage` `OUTBOUND` en estado `HUMAN_QUEUED` -el mismo estado que usan las respuestas humanas desde `/mensajes`- y en la misma vuelta el worker lo envía por Zernio (`dispatchAllZernioOutboxes`). No marca la conversación como `HUMAN_ACTIVE` ni le asigna usuario (es un mensaje automático del sistema), solo actualiza `lastMessageAt`. En Railway, setear `REMINDER_PROVIDER=outbox` en el servicio del worker de recordatorios para que el ciclo completo "control → recordatorio → WhatsApp real" quede operativo.
+- `outbox` (producción): `OutboxWhatsAppProvider` encola el mensaje como `WhatsappMessage` `OUTBOUND` en estado `HUMAN_QUEUED` -el mismo estado que usan las respuestas humanas desde `/mensajes`- y en la misma vuelta el worker lo envía por Zernio (`dispatchAllZernioOutboxes`). No marca la conversación como `HUMAN_ACTIVE` ni le asigna usuario (es un mensaje automático del sistema), solo actualiza `lastMessageAt`. 
+
+En producción no hace falta el worker: `/api/cron/mensajes` hace la misma vuelta y lo llama `pg_cron` cada 5 minutos (ver [docs/deployment.md](docs/deployment.md)).
 
 ```bash
 npm run reminders:run    # una sola pasada (modo --once, útil para cron externo)
@@ -186,8 +188,8 @@ Business). Los mensajes entrantes llegan por `POST /api/whatsapp/zernio/webhook`
 API de Zernio. Fuera de la ventana de 24 h de Meta (recordatorios), el mensaje sale como Direct Send de utilidad, sin
 plantilla.
 
-Puesta en marcha: `ZERNIO_API_KEY` y `ZERNIO_WEBHOOK_SECRET` en Vercel, `ZERNIO_API_KEY` + `REMINDER_PROVIDER=outbox`
-en el worker de recordatorios (Railway, `railway.reminders.toml`), y una sola vez `npm run zernio:webhook -- <url pública del CRM>`.
+Puesta en marcha: `ZERNIO_API_KEY` y `ZERNIO_WEBHOOK_SECRET` en Vercel, el envío
+automático activado (`CRON_SECRET` + `npm run cron:mensajes`), y una sola vez `npm run zernio:webhook -- <url pública del CRM>`.
 
 Más detalles en [docs/architecture.md](docs/architecture.md) y [docs/deployment.md](docs/deployment.md). El canal anterior
 por Baileys (WhatsApp Web no oficial) se eliminó el 28/09/2026.

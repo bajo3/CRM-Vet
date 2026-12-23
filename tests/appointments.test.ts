@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DateTime } from "luxon";
+import { getPrisma } from "../src/lib/prisma";
 import { createAppointment, rescheduleAppointment, updateAppointmentStatus } from "../src/lib/services/appointments";
 import { createMedicalRecord } from "../src/lib/services/medical-records";
 import { getAvailableSlots } from "../src/lib/services/availability";
-import { AppointmentConflictError } from "../src/lib/services/errors";
+import { appointmentTransitionProblem } from "../src/lib/services/appointment-status";
+import { AppointmentConflictError, AppointmentTransitionError } from "../src/lib/services/errors";
 import { createTestClient, createTestClinic, createTestPet, createTestVet, resetDatabase } from "./setup/db";
 
 async function setupClinic() {
@@ -160,5 +162,52 @@ describe("appointments: aislamiento multiempresa", () => {
     const prisma = (await import("../src/lib/prisma")).getPrisma();
     const countB = await prisma.appointment.count({ where: { clinicId: clinicB.clinic.id } });
     expect(countB).toBe(0);
+  });
+});
+
+describe("appointments: reprogramar después del recordatorio", () => {
+  beforeEach(resetDatabase);
+
+  it("permite reprogramar un turno cuyo recordatorio ya se envió y agenda uno nuevo", async () => {
+    const { clinic, vet, pet } = await setupClinic();
+    const first = slot(3, 10);
+    const appt = await createAppointment({ clinicId: clinic.id, petId: pet.id, veterinarianId: vet.id, reason: "Control", ...first });
+    const prisma = getPrisma();
+    await prisma.reminder.updateMany({ where: { appointmentId: appt.id }, data: { status: "SENT", sentAt: new Date() } });
+
+    const next = slot(6, 11);
+    await rescheduleAppointment({ clinicId: clinic.id, appointmentId: appt.id, ...next });
+
+    const reminders = await prisma.reminder.findMany({ where: { appointmentId: appt.id }, orderBy: { scheduledAt: "asc" } });
+    expect(reminders.map((reminder) => reminder.status)).toEqual(["SENT", "PENDING"]);
+  });
+});
+
+describe("appointments: cambios de estado válidos", () => {
+  beforeEach(resetDatabase);
+
+  it("no permite marcar atendido ni ausente un turno de otro día", async () => {
+    const { clinic, vet, pet } = await setupClinic();
+    const appt = await createAppointment({ clinicId: clinic.id, petId: pet.id, veterinarianId: vet.id, reason: "Control", ...slot(4, 10) });
+    for (const status of ["ATTENDED", "NO_SHOW"] as const) {
+      await expect(updateAppointmentStatus({ clinicId: clinic.id, appointmentId: appt.id, status })).rejects.toBeInstanceOf(AppointmentTransitionError);
+    }
+  });
+
+  it("permite marcar atendido un turno de hoy aunque todavía no sea la hora", () => {
+    const tz = "America/Argentina/Buenos_Aires";
+    const now = DateTime.fromISO("2026-12-23T09:00", { zone: tz });
+    const today = { status: "CONFIRMED" as const, startAt: now.set({ hour: 23 }).toJSDate() };
+    expect(appointmentTransitionProblem(today, "ATTENDED", tz, now.toJSDate())).toBeNull();
+    const tomorrow = { status: "CONFIRMED" as const, startAt: now.plus({ days: 1 }).startOf("day").toJSDate() };
+    expect(appointmentTransitionProblem(tomorrow, "ATTENDED", tz, now.toJSDate())).not.toBeNull();
+  });
+
+  it("un turno cancelado no se puede reabrir ni reprogramar", async () => {
+    const { clinic, vet, pet } = await setupClinic();
+    const appt = await createAppointment({ clinicId: clinic.id, petId: pet.id, veterinarianId: vet.id, reason: "Control", ...slot(4, 10) });
+    await updateAppointmentStatus({ clinicId: clinic.id, appointmentId: appt.id, status: "CANCELLED" });
+    await expect(updateAppointmentStatus({ clinicId: clinic.id, appointmentId: appt.id, status: "CONFIRMED" })).rejects.toBeInstanceOf(AppointmentTransitionError);
+    await expect(rescheduleAppointment({ clinicId: clinic.id, appointmentId: appt.id, ...slot(5, 10) })).rejects.toBeInstanceOf(AppointmentTransitionError);
   });
 });

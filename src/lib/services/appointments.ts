@@ -1,7 +1,8 @@
 import { AppointmentSource, AppointmentStatus, Prisma } from "@prisma/client";
 import { getPrisma } from "../prisma";
 import { assertSlotFree } from "./availability";
-import { AppointmentConflictError, isAvailabilityConflict } from "./errors";
+import { appointmentTransitionProblem, isOpenAppointment } from "./appointment-status";
+import { AppointmentConflictError, AppointmentTransitionError, isAvailabilityConflict } from "./errors";
 
 const APPOINTMENT_REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 
@@ -126,6 +127,7 @@ export async function rescheduleAppointment(input: RescheduleAppointmentInput) {
           include: { pet: true },
         });
         if (!appointment) throw new Error("APPOINTMENT_NOT_FOUND");
+        if (!isOpenAppointment(appointment.status)) throw new AppointmentTransitionError("El turno ya está cerrado y no se puede reprogramar.");
 
         await assertSlotFree(tx, {
           clinicId: input.clinicId,
@@ -151,13 +153,18 @@ export async function rescheduleAppointment(input: RescheduleAppointmentInput) {
           },
         });
 
-        const existingReminder = await tx.reminder.findFirst({
-          where: { clinicId: input.clinicId, appointmentId: appointment.id, type: "APPOINTMENT_REMINDER", status: "PENDING" },
+        // La clave es única: hay que liberarla aunque el recordatorio anterior ya se haya enviado (lo
+        // más común: el cliente recibe el aviso y ahí pide cambiar el turno).
+        const previousReminder = await tx.reminder.findFirst({
+          where: { clinicId: input.clinicId, deduplicationKey: `appt:${appointment.id}:1d` },
         });
-        if (existingReminder) {
+        if (previousReminder) {
           await tx.reminder.update({
-            where: { id: existingReminder.id },
-            data: { status: "CANCELLED", deduplicationKey: `${existingReminder.deduplicationKey}:superseded:${existingReminder.id}` },
+            where: { id: previousReminder.id },
+            data: {
+              deduplicationKey: `${previousReminder.deduplicationKey}:superseded:${previousReminder.id}`,
+              ...(previousReminder.status === "PENDING" ? { status: "CANCELLED" as const } : {}),
+            },
           });
         }
 
@@ -194,9 +201,14 @@ export async function updateAppointmentStatus(input: UpdateAppointmentStatusInpu
   const prisma = getPrisma();
   try {
     return await prisma.$transaction(async (tx) => {
-      const appointment = await tx.appointment.findFirst({ where: { id: input.appointmentId, clinicId: input.clinicId } });
+      const appointment = await tx.appointment.findFirst({
+        where: { id: input.appointmentId, clinicId: input.clinicId },
+        include: { clinic: { select: { timezone: true } } },
+      });
       if (!appointment) throw new Error("APPOINTMENT_NOT_FOUND");
       if (appointment.status === input.status) return appointment;
+      const problem = appointmentTransitionProblem(appointment, input.status, appointment.clinic.timezone);
+      if (problem) throw new AppointmentTransitionError(problem);
 
       const updated = await tx.appointment.update({ where: { id: appointment.id }, data: { status: input.status } });
 

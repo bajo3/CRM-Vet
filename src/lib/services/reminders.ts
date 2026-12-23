@@ -87,6 +87,8 @@ async function stillDue(prisma: PrismaLike, reminder: Reminder, now: Date): Prom
     if (!reminder.appointmentId) return false;
     const appointment = await prisma.appointment.findUnique({ where: { id: reminder.appointmentId } });
     if (!appointment || !(["PENDING", "CONFIRMED"] as const).includes(appointment.status as "PENDING" | "CONFIRMED")) return false;
+    // Si el envío se atrasó y el turno ya pasó, avisar no sirve.
+    if (appointment.startAt <= now) return false;
   }
   return true;
 }
@@ -126,7 +128,7 @@ async function handleReminder(prisma: PrismaLike, provider: WhatsAppProvider, re
 
 /**
  * Procesa los recordatorios vencidos (uno por vez, reclamado de forma atómica vía `updateMany`
- * condicionado a `status: PENDING`, para que dos ejecuciones concurrentes no envíen el mismo dos
+ * condicionado a `status: PENDING` y a los `attempts` leídos, para que dos ejecuciones concurrentes no envíen el mismo dos
  * veces). Antes de enviar, vuelve a validar que siga vigente. Los fallos incrementan `attempts`
  * hasta un máximo de 3, tras el cual el recordatorio queda FAILED definitivo; antes de eso vuelve
  * a PENDING para reintentar en la próxima corrida.
@@ -143,7 +145,7 @@ export async function processDueReminders(provider: WhatsAppProvider, now: Date 
 
   for (const reminder of due) {
     const claim = await prisma.reminder.updateMany({
-      where: { id: reminder.id, status: "PENDING" },
+      where: { id: reminder.id, status: "PENDING", attempts: reminder.attempts },
       data: { attempts: { increment: 1 } },
     });
     if (claim.count === 0) {

@@ -761,6 +761,22 @@ Supabase respondía "tenant/user not found" (proyecto pausado). Hay que restaura
   Zernio. Falta: conectar un número real y probar bot + recordatorio (Direct Send), y revisar las variables del
   worker en Railway (`ZERNIO_API_KEY`, `REMINDER_PROVIDER=outbox`).
 
+## Sesión 23/12/2026 — repaso previo al lanzamiento
+
+- **Envío automático**: el proyecto de Railway con el worker ya no existe (recordatorios vencidos desde el 30/09 sin
+  ningún intento). Se reemplazó por `/api/cron/mensajes` + `pg_cron` de Supabase. **Falta activarlo**: `CRON_SECRET` en
+  Vercel y `npm run cron:mensajes -- <url>` (ver `docs/deployment.md`).
+- Reprogramar un turno cuyo recordatorio ya había salido daba error (clave única del recordatorio): corregido.
+- No se avisa de turnos que ya pasaron.
+- Turnos con transiciones válidas (`src/lib/services/appointment-status.ts`): atendido/ausente desde el día del turno;
+  atendido, cancelado y ausente son definitivos.
+- El callback de Zernio verifica la cuenta contra el profile de la clínica. Los profiles llevan sufijo de clínica:
+  antes, dos clínicas con el mismo nombre chocaban.
+- Login: máximo 10 intentos cada 10 minutos por IP y correo (en memoria, por instancia).
+- La demo corre sus fechas en semanas enteras desde `/api/cron/keepalive`. Sigue sin reponerse lo que un visitante
+  borre o edite.
+- Zernio: la API v1 que usa la app deja de tener soporte el 07/03/2027. Hay que migrar a v2 antes.
+
 ## Cómo correr todo
 
 ```bash

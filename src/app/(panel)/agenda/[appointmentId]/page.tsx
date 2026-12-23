@@ -9,6 +9,7 @@ import { getAppointmentDetail } from "@/lib/queries/agenda";
 import { appointmentStatusBadge, describeAppointmentActivity, formatDateTime } from "@/lib/format";
 import { updateAppointmentStatusFormAction } from "@/lib/actions/appointments";
 import { formatPhone } from "@/lib/phone";
+import { appointmentTransitionProblem } from "@/lib/services/appointment-status";
 
 type SearchParams = { ok?: string; confirm?: string };
 
@@ -52,7 +53,9 @@ export default async function AppointmentDetailPage({
   const canCancelOrReschedule = isManager;
 
   const badge = appointmentStatusBadge(appointment.status);
-  const statusOptions = NEXT_STATUS[appointment.status] ?? [];
+  const statusOptions = (NEXT_STATUS[appointment.status] ?? []).filter(
+    (option) => !appointmentTransitionProblem(appointment, option.status, timezone)
+  );
   const canBeCancelled = canCancelOrReschedule && (appointment.status === "PENDING" || appointment.status === "CONFIRMED");
   const canBeRescheduled = canBeCancelled;
 

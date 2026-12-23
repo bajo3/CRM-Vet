@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Web Next.js | Vercel | Panel, autenticación, webhook de Zernio y Server Actions |
 | PostgreSQL | Supabase | Datos multiempresa, turnos, historia clínica y mensajería |
-| Worker de recordatorios | Railway (`CRM-Vet-Reminders`) | Recordatorios, mensajes programados y barrido de reintentos de la outbox |
+| Envío automático | `pg_cron` de Supabase → `/api/cron/mensajes` | Recordatorios, mensajes programados y barrido de reintentos de la outbox |
 | WhatsApp | Zernio (Meta Cloud API) | Envío y recepción por el número oficial de cada clínica |
 
 ## Vercel
@@ -18,21 +18,22 @@ Variables de producción requeridas:
 - `APP_URL`: URL canónica del CRM.
 - `ZERNIO_API_KEY`: API key server-side de Zernio.
 - `ZERNIO_WEBHOOK_SECRET`: secreto con el que Zernio firma los webhooks.
+- `CRON_SECRET`: protege `/api/cron/mensajes`.
 
 El proyecto está conectado a la rama `main`. Cada push genera un nuevo deployment. Antes de promover cambios, ejecutar las cuatro verificaciones documentadas en el README.
 
 Las migraciones no corren en el build: aplicarlas con `npx prisma migrate deploy`. Si una migración elimina columnas que el código anterior todavía usa, aplicarla recién después de que el deploy nuevo esté activo.
 
-## Railway
+## Envío automático (recordatorios, programados y reintentos)
 
-Servicio: `CRM-Vet-Reminders`, con `railway.reminders.toml` como archivo de configuración (Railpack, `npm run start:reminders`, reinicio ante fallos).
+`GET /api/cron/mensajes` hace una vuelta completa de envíos. Lo llama cada 5 minutos un job de `pg_cron` en Supabase (el plan Hobby de Vercel solo permite tareas diarias). Activación, una sola vez:
 
-Variables requeridas:
+1. Generar un secreto largo y aleatorio y cargarlo en Vercel (producción) como `CRON_SECRET`. Redeployar.
+2. Con ese mismo `CRON_SECRET` en el entorno: `npm run cron:mensajes -- https://<url pública del CRM>`.
 
-- `DATABASE_URL`.
-- `ZERNIO_API_KEY`.
-- `REMINDER_PROVIDER=outbox`.
-- `WHATSAPP_LOG_LEVEL=info`.
+Para saber si está corriendo: la fila `mensajes` de `Heartbeat` se actualiza en cada vuelta, y `cron.job_run_details` guarda el historial del job.
+
+Alternativa: `npm run start:reminders` (`worker/reminders.ts`) hace lo mismo como proceso persistente, con `REMINDER_PROVIDER=outbox`, `DATABASE_URL` y `ZERNIO_API_KEY`; `railway.reminders.toml` lo deja listo para Railway. No correr los dos a la vez.
 
 ## Conexión del WhatsApp de una clínica
 
@@ -52,4 +53,4 @@ El webhook se registra una sola vez para toda la plataforma: `npm run zernio:web
 
 ## Rotación de secretos
 
-Si un token o contraseña aparece en un chat, log o captura, rotarlo en el proveedor correspondiente y actualizar Vercel y Railway. Nunca reutilizar el secreto de desarrollo en producción.
+Si un token o contraseña aparece en un chat, log o captura, rotarlo en el proveedor correspondiente y actualizar Vercel (y volver a correr `npm run cron:mensajes` si es `CRON_SECRET`). Nunca reutilizar el secreto de desarrollo en producción.

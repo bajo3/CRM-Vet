@@ -67,7 +67,7 @@ async function handleScheduledMessage(prisma: PrismaLike, provider: WhatsAppProv
 
 /**
  * Procesa los mensajes programados vencidos, con el mismo patrón de reclamo atómico que
- * `processDueReminders` (un `updateMany` condicionado a `status: PENDING` antes de tocar cada fila,
+ * `processDueReminders` (un `updateMany` condicionado a `status: PENDING` y a los `attempts` leídos antes de tocar cada fila,
  * para que dos corridas concurrentes del worker no lo envíen dos veces). Hasta 3 intentos antes de
  * quedar `FAILED` definitivo.
  */
@@ -83,7 +83,7 @@ export async function processDueScheduledMessages(provider: WhatsAppProvider, no
 
   for (const scheduled of due) {
     const claim = await prisma.scheduledMessage.updateMany({
-      where: { id: scheduled.id, status: "PENDING" },
+      where: { id: scheduled.id, status: "PENDING", attempts: scheduled.attempts },
       data: { attempts: { increment: 1 } },
     });
     if (claim.count === 0) {

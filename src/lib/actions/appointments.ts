@@ -8,7 +8,7 @@ import { getSession, hasRole } from "../auth/session";
 import { AGENDA_MANAGE_ROLES } from "../auth/roles";
 import { createAppointment, rescheduleAppointment, updateAppointmentStatus } from "../services/appointments";
 import { getAvailableSlots } from "../services/availability";
-import { AppointmentConflictError } from "../services/errors";
+import { AppointmentConflictError, AppointmentTransitionError } from "../services/errors";
 import { appointmentFormSchema, rescheduleFormSchema, type AppointmentFormInput, type RescheduleFormInput } from "../validation/appointment";
 import type { ActionResult, ActionFailure } from "./types";
 
@@ -137,6 +137,7 @@ export async function rescheduleAppointmentAction(appointmentId: string, input: 
     return { ok: true };
   } catch (error) {
     if (error instanceof AppointmentConflictError) return CONFLICT;
+    if (error instanceof AppointmentTransitionError) return { ok: false, message: error.message };
     throw error;
   }
 }
@@ -172,6 +173,7 @@ export async function updateAppointmentStatusAction(appointmentId: string, statu
     return { ok: true };
   } catch (error) {
     if (error instanceof AppointmentConflictError) return CONFLICT;
+    if (error instanceof AppointmentTransitionError) return { ok: false, message: error.message };
     throw error;
   }
 }

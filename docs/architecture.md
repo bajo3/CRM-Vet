@@ -11,7 +11,7 @@ Zernio ── webhook firmado ──▶ Next.js / API ◀── worker de record
                               PostgreSQL
 ```
 
-La aplicación web y la lógica de negocio viven en Next.js. Zernio es solo transporte: entrega los mensajes entrantes por webhook y envía los salientes. El worker de recordatorios corre aparte (Railway) porque es un loop persistente.
+La aplicación web y la lógica de negocio viven en Next.js. Zernio es solo transporte: entrega los mensajes entrantes por webhook y envía los salientes. Los recordatorios, mensajes programados y reintentos salen por `/api/cron/mensajes`, que un job de `pg_cron` en Supabase llama cada 5 minutos.
 
 ## Límites
 

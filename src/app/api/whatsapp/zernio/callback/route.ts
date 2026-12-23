@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { getSession, hasRole } from "@/lib/auth/session";
 import { CLINIC_CONFIG_ROLES } from "@/lib/auth/roles";
 import { getPrisma } from "@/lib/prisma";
+import { isWhatsappAccountInProfile } from "@/lib/whatsapp/zernio-client";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,17 @@ export async function GET(request: NextRequest) {
     // El usuario canceló el Embedded Signup o Meta lo rechazó; el profile queda creado para
     // reintentar, pero no hay cuenta que guardar.
     settingsUrl.searchParams.set("whatsapp", "cancelled");
+    return NextResponse.redirect(settingsUrl);
+  }
+
+  try {
+    if (!(await isWhatsappAccountInProfile(accountId, profileId))) {
+      settingsUrl.searchParams.set("whatsapp", "mismatch");
+      return NextResponse.redirect(settingsUrl);
+    }
+  } catch (error) {
+    console.error("No se pudo verificar la cuenta con Zernio", { code: error instanceof Error ? error.message : "UNKNOWN" });
+    settingsUrl.searchParams.set("whatsapp", "error");
     return NextResponse.redirect(settingsUrl);
   }
 

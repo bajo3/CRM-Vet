@@ -6,6 +6,14 @@ export class AppointmentConflictError extends Error {
   }
 }
 
+/** Cambio de estado o reprogramación que no corresponde para el estado o la fecha actual del turno. */
+export class AppointmentTransitionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AppointmentTransitionError";
+  }
+}
+
 /** Postgres: violación de la constraint de exclusión anti-solapamiento. */
 export const POSTGRES_EXCLUSION_VIOLATION = "23P01";
 

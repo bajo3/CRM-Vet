@@ -55,23 +55,25 @@ async function findProfileIdByName(name: string): Promise<string | null> {
  * Un profile = un cliente/tenant en Zernio; cada clínica del CRM tiene el suyo.
  */
 export async function ensureZernioProfile(clinicName: string, clinicId: string): Promise<string> {
+  // Los nombres son únicos en Zernio: sin el sufijo, dos clínicas "Patitas" compartirían profile.
+  const profileName = `${clinicName} (${clinicId.slice(-8)})`;
   const response = await zernioFetch("/profiles", {
     method: "POST",
     headers: { "idempotency-key": `clinic-${clinicId}` },
-    body: JSON.stringify({ name: clinicName, description: `CRM Vet — clínica ${clinicId}` }),
+    body: JSON.stringify({ name: profileName, description: `CRM Vet — clínica ${clinicId}` }),
   });
 
   if (response.ok) {
     const created = extractProfileId(await response.json().catch(() => null));
     if (created) return created;
-    const found = await findProfileIdByName(clinicName);
+    const found = await findProfileIdByName(profileName);
     if (found) return found;
     throw new Error("ZERNIO_PROFILE_MISSING_ID");
   }
 
   if (response.status === 409) {
     const data = (await response.json().catch(() => null)) as { details?: { existingProfileId?: string } } | null;
-    const existingId = data?.details?.existingProfileId ?? (await findProfileIdByName(clinicName));
+    const existingId = data?.details?.existingProfileId ?? (await findProfileIdByName(profileName));
     if (existingId) return existingId;
   }
 
@@ -91,6 +93,22 @@ export async function getWhatsappConnectUrl(profileId: string, redirectUrl: stri
   const data = (await response.json()) as { authUrl?: string };
   if (!data.authUrl) throw new Error("ZERNIO_CONNECT_MISSING_AUTH_URL");
   return data.authUrl;
+}
+
+/**
+ * Confirma con Zernio que esa cuenta de WhatsApp pertenece al profile de la clínica. El `accountId` del
+ * callback llega por la URL, así que no alcanza para vincularla.
+ */
+export async function isWhatsappAccountInProfile(accountId: string, profileId: string): Promise<boolean> {
+  const response = await zernioFetch(`/accounts?${new URLSearchParams({ profileId, platform: "whatsapp" }).toString()}`);
+  if (!response.ok) throw new Error(`ZERNIO_ACCOUNTS_${response.status}`);
+  const data = (await response.json()) as { accounts?: { _id?: string; platform?: string; profileId?: string | { _id?: string } }[] };
+  return Boolean(
+    data.accounts?.some((account) => {
+      const owner = typeof account.profileId === "string" ? account.profileId : account.profileId?._id;
+      return account._id === accountId && account.platform === "whatsapp" && owner === profileId;
+    })
+  );
 }
 
 export function isZernioConfigured(): boolean {

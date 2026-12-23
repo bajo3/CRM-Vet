@@ -1,9 +1,11 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getPrisma } from "../prisma";
 import { createSession, deleteSession } from "../auth/session";
 import { verifyPassword } from "../auth/password";
+import { checkRateLimit, clientIpFromHeaders } from "../rate-limit";
 import { loginSchema, type LoginInput } from "../validation/auth";
 
 export type LoginResult =
@@ -26,6 +28,11 @@ export async function login(input: LoginInput): Promise<LoginResult> {
       if (key && !fieldErrors[key]) fieldErrors[key] = issue.message;
     }
     return { ok: false, message: "Revisá los datos ingresados.", fieldErrors };
+  }
+
+  const ip = clientIpFromHeaders(await headers());
+  if (!checkRateLimit(`login:${ip}:${parsed.data.email.toLowerCase()}`, 10, 10 * 60_000).allowed) {
+    return { ok: false, message: "Demasiados intentos seguidos. Esperá unos minutos y volvé a probar." };
   }
 
   const prisma = getPrisma();

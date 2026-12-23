@@ -19,7 +19,8 @@
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "reminders:run": "tsx worker/reminders.ts --once",
     "reminders:watch": "tsx watch worker/reminders.ts",
-    "zernio:webhook": "tsx scripts/zernio-webhook.ts"
+    "zernio:webhook": "tsx scripts/zernio-webhook.ts",
+    "cron:mensajes": "tsx scripts/schedule-messages.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",
