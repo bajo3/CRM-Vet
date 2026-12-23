@@ -764,8 +764,8 @@ Supabase respondía "tenant/user not found" (proyecto pausado). Hay que restaura
 ## Sesión 23/12/2026 — repaso previo al lanzamiento
 
 - **Envío automático**: el proyecto de Railway con el worker ya no existe (recordatorios vencidos desde el 30/09 sin
-  ningún intento). Se reemplazó por `/api/cron/mensajes` + `pg_cron` de Supabase. **Falta activarlo**: `CRON_SECRET` en
-  Vercel y `npm run cron:mensajes -- <url>` (ver `docs/deployment.md`).
+  ningún intento). Se reemplazó por `/api/cron/mensajes` + `pg_cron` de Supabase. Activo desde el 23/12/2026
+  (primera corrida 11:55 UTC, respuesta 200). Falta probarlo con un número real conectado.
 - Reprogramar un turno cuyo recordatorio ya había salido daba error (clave única del recordatorio): corregido.
 - No se avisa de turnos que ya pasaron.
 - Turnos con transiciones válidas (`src/lib/services/appointment-status.ts`): atendido/ausente desde el día del turno;
