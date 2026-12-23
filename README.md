@@ -176,7 +176,7 @@ El bot entiende lenguaje natural en cualquier punto de la conversación (`src/li
 
 ## Seguridad operativa
 
-- El webhook de Zernio verifica la firma HMAC-SHA256 (`ZERNIO_WEBHOOK_SECRET`) sobre el cuerpo crudo antes de procesar nada.
+- El webhook de Zernio verifica la firma Standard Webhooks (HMAC-SHA256 con `ZERNIO_WEBHOOK_SECRET`, sobre id, hora y cuerpo crudo) antes de procesar nada, y rechaza pedidos firmados hace más de 5 minutos.
 - Cada evento se resuelve a una clínica por la cuenta de WhatsApp (`Clinic.zernioAccountId`) y todas las consultas incluyen `clinicId`.
 - Nunca se registran tokens ni contenido completo de credenciales.
 
@@ -185,7 +185,7 @@ El bot entiende lenguaje natural en cualquier punto de la conversación (`src/li
 Cada clínica conecta su número a la API oficial de Meta desde **Configuración → Conectá el WhatsApp de tu veterinaria**
 (Embedded Signup de Meta a través de Zernio, en modo coexistencia: la veterinaria sigue usando la app de WhatsApp
 Business). Los mensajes entrantes llegan por `POST /api/whatsapp/zernio/webhook` al bot, y la outbox se envía por la
-API de Zernio. Fuera de la ventana de 24 h de Meta (recordatorios), el mensaje sale como Direct Send de utilidad, sin
+API v2 de Zernio (`https://api.zernio.com/v2`). Fuera de la ventana de 24 h de Meta (recordatorios), el mensaje sale como Direct Send de utilidad, sin
 plantilla.
 
 Puesta en marcha: `ZERNIO_API_KEY` y `ZERNIO_WEBHOOK_SECRET` en Vercel, el envío

@@ -4,32 +4,40 @@ import { getPrisma } from "@/lib/prisma";
 import { normalizePhone } from "@/lib/phone";
 import { reportOutboundDelivery } from "@/lib/services/whatsapp-outbound";
 import { processIncomingWhatsappForClinic } from "./flow";
+import { getZernioMessage } from "./zernio-client";
 
 // Solo validamos los campos que usamos; Zernio agrega campos nuevos seguido y no queremos rechazar
 // eventos válidos por eso (`passthrough` implícito de zod: las claves extra se ignoran).
 const zernioMessageSchema = z.object({
+  /** Id de la plataforma (el `wamid` de Meta), el mismo que devuelve el envío. */
   id: z.string().min(1),
-  conversationId: z.string().optional(),
+  accountId: z.string().min(1),
+  conversationId: z.string().min(1),
   platform: z.string().optional(),
-  platformMessageId: z.string().nullish(),
   direction: z.string().optional(),
-  text: z.string().nullish(),
+  message: z.string().nullish(),
   attachments: z.array(z.object({ type: z.string().optional() })).nullish(),
-  sender: z.object({ id: z.string().optional(), name: z.string().nullish(), phoneNumber: z.string().nullish() }).nullish(),
+  senderId: z.string().nullish(),
+  senderName: z.string().nullish(),
+  senderPhoneNumber: z.string().nullish(),
+  sentVia: z.string().nullish(),
   sentAt: z.string().optional(),
-  source: z.string().nullish(),
-  metadata: z.object({ standby: z.boolean().optional() }).nullish(),
+  createdAt: z.string().optional(),
 });
 
+/** Sobre de los webhooks v2 de Zernio para los eventos `message.*`. */
 export const zernioWebhookSchema = z.object({
   id: z.string().min(1),
-  event: z.string().min(1),
-  message: zernioMessageSchema.optional(),
-  conversation: z.object({ id: z.string() }).nullish(),
-  account: z.object({ id: z.string().optional(), accountId: z.string().optional() }).nullish(),
-  // En `message.sent` el origen puede venir en la raíz o dentro de `message`.
-  source: z.string().nullish(),
-  timestamp: z.string().optional(),
+  type: z.string().min(1),
+  data: z.object({
+    object: zernioMessageSchema,
+    conversation: z.object({ participantId: z.string().nullish() }).nullish(),
+    metadata: z.object({ standby: z.boolean().optional() }).nullish(),
+  }),
+  /** El evento superó el tamaño máximo: `data.object` trae solo los ids. */
+  dataTruncated: z.boolean().optional(),
+  /** Muestra enviada desde Zernio para probar el webhook, con datos inventados. */
+  test: z.boolean().optional(),
 });
 
 export type ZernioWebhookEvent = z.infer<typeof zernioWebhookSchema>;
@@ -46,8 +54,10 @@ const ATTACHMENT_LABELS: Record<string, string> = {
   sticker: "un sticker",
 };
 
-function describeIncomingText(message: NonNullable<ZernioWebhookEvent["message"]>): string {
-  const text = message.text?.trim();
+type ZernioMessage = ZernioWebhookEvent["data"]["object"];
+
+function describeIncomingText(message: ZernioMessage): string {
+  const text = message.message?.trim();
   if (text) return text.slice(0, 3000);
   const type = message.attachments?.[0]?.type;
   return `[El cliente envió ${type ? ATTACHMENT_LABELS[type] ?? "un adjunto" : "un mensaje sin texto"}]`;
@@ -59,46 +69,62 @@ function toIsoDate(value: string | undefined): string {
 }
 
 /**
+ * Teléfono de quien escribe, en dígitos. WhatsApp puede identificar a la persona con un id propio
+ * ("AR.1234...") en vez del número: ese id no es un teléfono y no sirve para buscar al cliente.
+ */
+function senderPhone(event: ZernioWebhookEvent, message: ZernioMessage): string | null {
+  const candidates = [message.senderPhoneNumber, event.data.conversation?.participantId, message.senderId];
+  const phone = candidates.find((value) => value && /^\+?[\d\s-]{6,}$/.test(value));
+  return phone ? normalizePhone(phone) : null;
+}
+
+/** El mensaje del evento; si llegó recortado, lo lee completo de Zernio. */
+async function fullMessage(event: ZernioWebhookEvent): Promise<ZernioMessage> {
+  const message = event.data.object;
+  if (!event.dataTruncated) return message;
+  return zernioMessageSchema.parse(await getZernioMessage(message.accountId, message.conversationId, message.id));
+}
+
+/**
  * Procesa un evento de webhook de Zernio ya autenticado. Rutea por la cuenta de WhatsApp
- * (`account.accountId`) a la clínica que la tiene conectada; eventos de cuentas desconocidas o de
+ * (`data.object.accountId`) a la clínica que la tiene conectada; eventos de cuentas desconocidas o de
  * otras plataformas se ignoran sin error (Zernio reintentaría hasta 7 veces un no-2xx).
  */
 export async function handleZernioWebhook(event: ZernioWebhookEvent): Promise<ZernioWebhookOutcome> {
   const prisma = getPrisma();
-  const message = event.message;
-  if (!message) return { handled: false, reason: "no_message" };
-  if (message.platform && message.platform !== "whatsapp") return { handled: false, reason: "not_whatsapp" };
+  if (event.test) return { handled: false, reason: "test_event" };
+  const { id: messageId, accountId, conversationId, platform } = event.data.object;
+  if (platform && platform !== "whatsapp") return { handled: false, reason: "not_whatsapp" };
 
-  const accountId = event.account?.accountId ?? event.account?.id;
-  if (!accountId) return { handled: false, reason: "no_account" };
   const clinic = await prisma.clinic.findUnique({ where: { zernioAccountId: accountId } });
   if (!clinic || clinic.status !== "APPROVED") return { handled: false, reason: "unknown_account" };
 
-  if (event.event === "message.received") {
-    if (message.direction && message.direction !== "incoming") return { handled: false, reason: "not_incoming" };
+  if (event.type === "message.received") {
     // Meta Business Agent ya está contestando esta conversación: responder le quitaría el control.
-    if (message.metadata?.standby) return { handled: false, reason: "standby" };
-    const rawPhone = message.sender?.phoneNumber ?? message.sender?.id ?? "";
-    const phone = normalizePhone(rawPhone);
-    if (phone.length < 6) return { handled: false, reason: "no_phone" };
+    if (event.data.metadata?.standby) return { handled: false, reason: "standby" };
+    const message = await fullMessage(event);
+    if (message.direction && message.direction !== "incoming") return { handled: false, reason: "not_incoming" };
+    const phone = senderPhone(event, message);
+    if (!phone) return { handled: false, reason: "no_phone" };
 
     let response;
     try {
       response = await processIncomingWhatsappForClinic(
         clinic,
         {
-          eventId: message.id,
+          // Se deduplica por mensaje y no por evento: dos avisos del mismo mensaje cuentan una sola vez.
+          eventId: messageId,
           phone,
-          contactName: message.sender?.name?.slice(0, 120) || undefined,
+          contactName: message.senderName?.slice(0, 120) || undefined,
           text: describeIncomingText(message),
-          timestamp: toIsoDate(message.sentAt),
+          timestamp: toIsoDate(message.sentAt ?? message.createdAt),
         },
-        { zernioConversationId: event.conversation?.id ?? message.conversationId }
+        { zernioConversationId: conversationId }
       );
     } catch (error) {
       // Liberamos la marca de deduplicación para que el reintento de Zernio vuelva a procesarlo.
       await prisma.webhookEvent
-        .deleteMany({ where: { clinicId: clinic.id, externalEventId: message.id, processedAt: null } })
+        .deleteMany({ where: { clinicId: clinic.id, externalEventId: messageId, processedAt: null } })
         .catch(() => undefined);
       throw error;
     }
@@ -106,15 +132,14 @@ export async function handleZernioWebhook(event: ZernioWebhookEvent): Promise<Ze
     return { handled: true, clinicId: clinic.id, kind: "incoming", queuedReply: Boolean(response.outboundMessageId) };
   }
 
-  if (event.event === "message.sent") {
-    // Mensajes que alguien del equipo escribió desde la app de WhatsApp Business del teléfono
-    // (coexistencia). Los que manda el CRM (`cloud_api`) ya están registrados en la outbox.
-    const source = message.source ?? event.source;
-    if (source !== "whatsapp_business_app") return { handled: false, reason: "own_send" };
-    const conversationId = event.conversation?.id ?? message.conversationId;
-    const conversation = conversationId
-      ? await prisma.whatsappConversation.findFirst({ where: { clinicId: clinic.id, zernioConversationId: conversationId } })
-      : null;
+  if (event.type === "message.sent") {
+    // Mensajes que no salieron por Zernio: los que alguien del equipo escribió desde la app de WhatsApp
+    // Business del teléfono (coexistencia). `sentVia` dice qué parte de Zernio lo envió; los del CRM traen
+    // "api" y ya están registrados en la outbox. v2 no distingue acá las respuestas de Meta Business
+    // Agent: también frenan al bot, que es lo correcto si otro ya está contestando.
+    const message = await fullMessage(event);
+    if (message.sentVia) return { handled: false, reason: "own_send" };
+    const conversation = await prisma.whatsappConversation.findFirst({ where: { clinicId: clinic.id, zernioConversationId: conversationId } });
     if (!conversation) return { handled: false, reason: "unknown_conversation" };
     try {
       await prisma.$transaction([
@@ -123,8 +148,8 @@ export async function handleZernioWebhook(event: ZernioWebhookEvent): Promise<Ze
             clinicId: clinic.id,
             conversationId: conversation.id,
             direction: "OUTBOUND",
-            content: message.text?.trim() || "[Mensaje enviado desde el teléfono]",
-            externalMessageId: message.id,
+            content: message.message?.trim() || "[Mensaje enviado desde el teléfono]",
+            externalMessageId: messageId,
             status: "SENT",
           },
         }),
@@ -144,13 +169,9 @@ export async function handleZernioWebhook(event: ZernioWebhookEvent): Promise<Ze
   }
 
   const deliveryStatus = { "message.delivered": "DELIVERED", "message.read": "READ", "message.failed": "FAILED" } as const;
-  if (event.event in deliveryStatus) {
-    const status = deliveryStatus[event.event as keyof typeof deliveryStatus];
-    // El id que devolvió el envío puede ser el interno de Zernio o el `wamid` de Meta: probamos ambos.
-    const candidates = [message.id, message.platformMessageId].filter((value): value is string => Boolean(value));
-    for (const externalMessageId of candidates) {
-      if (await reportOutboundDelivery(prisma, clinic.id, externalMessageId, status)) break;
-    }
+  if (event.type in deliveryStatus) {
+    const status = deliveryStatus[event.type as keyof typeof deliveryStatus];
+    await reportOutboundDelivery(prisma, clinic.id, messageId, status);
     return { handled: true, clinicId: clinic.id, kind: "delivery" };
   }
 

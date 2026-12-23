@@ -51,6 +51,8 @@ export async function dispatchZernioOutbox(prisma: PrismaLike, clinicId: string,
       text: message.content,
       conversationId: conversation?.zernioConversationId ?? null,
       windowOpen,
+      // Los reintentos automáticos comparten clave; "Reintentar" desde la bandeja renueva `createdAt` y es un envío nuevo.
+      sendKey: `${message.id}-${createdAt?.getTime() ?? 0}`,
     });
 
     if (outcome.ok) {

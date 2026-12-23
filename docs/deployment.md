@@ -42,7 +42,7 @@ Alternativa: `npm run start:reminders` (`worker/reminders.ts`) hace lo mismo com
 3. Completar el Embedded Signup de Meta con la cuenta que administra el negocio.
 4. Al volver al CRM, la tarjeta **Canal de WhatsApp** muestra el número conectado.
 
-El webhook se registra una sola vez para toda la plataforma: `npm run zernio:webhook -- <url pública del CRM>`.
+El webhook se registra una sola vez para toda la plataforma, con la versión actual del CRM ya desplegada: `npm run zernio:webhook -- <url pública del CRM>`. El script lo crea en formato v2, manda un evento de prueba y, solo si el CRM lo acepta, borra el webhook v1 anterior. Los eventos de un webhook v1 se rechazan con 401.
 
 ## Verificación posterior
 

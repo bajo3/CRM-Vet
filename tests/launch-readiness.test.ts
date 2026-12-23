@@ -54,7 +54,7 @@ describe("envío automático de mensajes (/api/cron/mensajes)", () => {
         data: { clinicId: clinic.id, clientId: client.id, petId: pet.id, appointmentId: appointment.id, type: "APPOINTMENT_REMINDER", scheduledAt: new Date(startAt.getTime() - DAY), deduplicationKey: key },
       });
     }
-    const fetchMock = vi.fn(async () => jsonResponse(201, { data: { messageId: "wamid.1", conversationId: "zconv" } }));
+    const fetchMock = vi.fn(async () => jsonResponse(200, { messageId: "wamid.1", conversationId: "zconv" }));
     vi.stubGlobal("fetch", fetchMock);
 
     const response = await call("Bearer secreto-de-prueba");
@@ -67,33 +67,33 @@ describe("envío automático de mensajes (/api/cron/mensajes)", () => {
 });
 
 describe("callback de conexión de WhatsApp", () => {
-  async function connect(accounts: unknown[]) {
+  async function connect(data: unknown[]) {
     const clinic = await createTestClinic();
     await prisma.clinic.update({ where: { id: clinic.id }, data: { zernioProfileId: "prof-1" } });
     vi.doMock("../src/lib/auth/session", async () => {
       const actual = await vi.importActual<typeof import("../src/lib/auth/session")>("../src/lib/auth/session");
       return { ...actual, getSession: vi.fn().mockResolvedValue({ userId: "u", clinicId: clinic.id, role: "OWNER", name: "Dueña" }) };
     });
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { accounts })));
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data, pagination: { nextCursor: null, hasMore: false } })));
     const { GET } = await import("../src/app/api/whatsapp/zernio/callback/route");
-    const response = await GET(new NextRequest("https://crm.test/api/whatsapp/zernio/callback?connected=whatsapp&profileId=prof-1&accountId=acc-1"));
+    const response = await GET(new NextRequest("https://crm.test/api/whatsapp/zernio/callback?connected=whatsapp&accountId=acc-1&connectionId=conn-1"));
     const result = new URL(response.headers.get("location")!).searchParams.get("whatsapp");
     return { result, saved: (await prisma.clinic.findUniqueOrThrow({ where: { id: clinic.id } })).zernioAccountId };
   }
 
   it("guarda la cuenta cuando Zernio confirma que es del profile", async () => {
-    expect(await connect([{ _id: "acc-1", platform: "whatsapp", profileId: { _id: "prof-1" } }])).toEqual({ result: "connected", saved: "acc-1" });
+    expect(await connect([{ id: "acc-1", platform: "whatsapp", profileId: "prof-1" }])).toEqual({ result: "connected", saved: "acc-1" });
   });
 
   it("rechaza una cuenta que no pertenece al profile de la clínica", async () => {
-    expect(await connect([{ _id: "acc-2", platform: "whatsapp", profileId: { _id: "prof-1" } }])).toEqual({ result: "mismatch", saved: null });
+    expect(await connect([{ id: "acc-2", platform: "whatsapp", profileId: "prof-1" }])).toEqual({ result: "mismatch", saved: null });
   });
 
   it("dos clínicas con el mismo nombre piden profiles distintos", async () => {
     const names: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
       names.push(JSON.parse(init.body as string).name);
-      return jsonResponse(201, { profile: { _id: `prof-${names.length}` } });
+      return jsonResponse(201, { id: `prof-${names.length}` });
     }));
     const { ensureZernioProfile } = await import("../src/lib/whatsapp/zernio-client");
     await ensureZernioProfile("Patitas", "clinica-aaaaaaaa");

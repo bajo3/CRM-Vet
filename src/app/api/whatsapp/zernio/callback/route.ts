@@ -8,18 +8,13 @@ import { isWhatsappAccountInProfile } from "@/lib/whatsapp/zernio-client";
 export const dynamic = "force-dynamic";
 
 // Meta redirige acá después del Embedded Signup, vía Zernio, con
-// ?connected=whatsapp&profileId=...&accountId=...&username=... (accountId falta si el usuario
-// canceló o hubo un error del lado de Meta/Zernio).
+// ?connected=whatsapp&accountId=...&username=...&connectionId=... (accountId falta si el usuario
+// canceló o hubo un error del lado de Meta/Zernio). La cuenta se valida contra el profile guardado en
+// la clínica de la sesión, no contra lo que diga la URL.
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const profileId = params.get("profileId");
   const accountId = params.get("accountId");
   const settingsUrl = new URL("/configuracion/whatsapp", request.nextUrl.origin);
-
-  if (!profileId) {
-    settingsUrl.searchParams.set("whatsapp", "error");
-    return NextResponse.redirect(settingsUrl);
-  }
 
   const session = await getSession();
   if (!session) return NextResponse.redirect(new URL("/login", request.nextUrl.origin));
@@ -35,9 +30,8 @@ export async function GET(request: NextRequest) {
     select: { id: true, zernioProfileId: true, isDemo: true },
   });
 
-  // El profile del callback debe pertenecer a la clínica de la sesión actual; si no coincide, no
-  // tocamos nada (podría ser un callback viejo, de otra pestaña, o un profileId manipulado).
-  if (!clinic || clinic.isDemo || clinic.zernioProfileId !== profileId) {
+  // Sin profile, esta clínica nunca inició la conexión (podría ser un callback de otra sesión).
+  if (!clinic || clinic.isDemo || !clinic.zernioProfileId) {
     settingsUrl.searchParams.set("whatsapp", "mismatch");
     return NextResponse.redirect(settingsUrl);
   }
@@ -50,7 +44,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    if (!(await isWhatsappAccountInProfile(accountId, profileId))) {
+    if (!(await isWhatsappAccountInProfile(accountId, clinic.zernioProfileId))) {
       settingsUrl.searchParams.set("whatsapp", "mismatch");
       return NextResponse.redirect(settingsUrl);
     }

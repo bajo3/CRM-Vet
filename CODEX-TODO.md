@@ -611,12 +611,12 @@ WhatsApp por clínica (asignar/guardar/borrar), y una conversación de WhatsApp 
 Una clínica usa Zernio cuando `Clinic.zernioAccountId` no es null. Piezas:
 
 - `src/lib/whatsapp/zernio-client.ts`: conexión (profile + Embedded Signup), `sendZernioWhatsappText`,
-  `getZernioNumberInfo`, `verifyZernioSignature` (HMAC-SHA256 hex del cuerpo crudo, header
-  `X-Zernio-Signature`).
+  `getZernioNumberInfo`, `verifyZernioSignature` (Standard Webhooks, header
+  `webhook-signature`). API v2 desde el 23/12/2026.
 - `POST /api/whatsapp/zernio/webhook` + `src/lib/whatsapp/zernio-webhook.ts`: un solo webhook para todo
-  el equipo de Zernio; rutea por `account.accountId` → clínica. `message.received` entra al MISMO flujo
+  el equipo de Zernio; rutea por `data.object.accountId` → clínica. `message.received` entra al MISMO flujo
   del bot (`processIncomingWhatsappForClinic`, extraído de `processIncomingWhatsapp`); `message.sent` con
-  `source: whatsapp_business_app` (alguien respondió desde el teléfono) se registra en la bandeja y pasa
+  `sentVia` vacío (alguien respondió desde el teléfono) se registra en la bandeja y pasa
   la conversación a `HUMAN_ACTIVE` para que el bot se calle; `message.delivered/read/failed` actualizan el
   estado. Zernio exige 2xx en <5 s: la respuesta del bot se envía con `after()`.
 - `src/lib/services/zernio-outbox.ts`: despacha la outbox (`HUMAN_QUEUED`, la misma que usa Baileys) por
@@ -775,7 +775,16 @@ Supabase respondía "tenant/user not found" (proyecto pausado). Hay que restaura
 - Login: máximo 10 intentos cada 10 minutos por IP y correo (en memoria, por instancia).
 - La demo corre sus fechas en semanas enteras desde `/api/cron/keepalive`. Sigue sin reponerse lo que un visitante
   borre o edite.
-- Zernio: la API v1 que usa la app deja de tener soporte el 07/03/2027. Hay que migrar a v2 antes.
+- **Zernio migrado a la API v2** (la v1 pierde soporte el 07/03/2027). Ya no hay ninguna llamada a v1.
+  - **Falta (manual, después de desplegar):** correr `npm run zernio:webhook -- https://crm-vet-three.vercel.app` con el
+    mismo `ZERNIO_WEBHOOK_SECRET` de Vercel. El webhook registrado hoy es v1 y esta versión lo rechaza con 401: hasta
+    correrlo no entran mensajes. El script crea el v2, lo prueba y recién ahí borra el v1.
+  - Un solo id de mensaje: el `wamid` de Meta, que devuelve el envío y traen los webhooks en `data.object.id`. Con ese id
+    se deduplican los entrantes y se registran los acuses. `data.zernioMessageId` no se usa.
+  - Los envíos llevan `Idempotency-Key`: un reintento automático no manda dos veces. "Reintentar" es un envío nuevo.
+  - v2 ya no trae `source: whatsapp_business_app`: un `message.sent` con `sentVia` vacío se toma como escrito desde el
+    teléfono. Confirmarlo con un número real, igual que Direct Send fuera de la ventana de 24 h (la documentación es
+    ambigua sobre si hace falta plantilla aprobada).
 
 ## Cómo correr todo
 

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   if (!secret) return NextResponse.json({ error: "No configurado" }, { status: 503 });
 
   const rawBody = await request.text();
-  if (!verifyZernioSignature(rawBody, request.headers.get("x-zernio-signature"), secret)) {
+  if (!verifyZernioSignature(rawBody, request.headers, secret)) {
     return NextResponse.json({ error: "Firma inválida" }, { status: 401 });
   }
 

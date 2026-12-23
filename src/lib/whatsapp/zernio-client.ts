@@ -1,10 +1,10 @@
-// Cliente mínimo para la API REST de Zernio (https://docs.zernio.com/): conexión de WhatsApp
+// Cliente mínimo para la API v2 de Zernio (https://docs.zernio.com/v2): conexión de WhatsApp
 // (profile + Embedded Signup de Meta), envío de mensajes, estado del número y verificación de la
 // firma de los webhooks. Server-only: nunca importar desde un client component.
 
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
-const ZERNIO_API_BASE = "https://zernio.com/api/v1";
+const ZERNIO_API_BASE = "https://api.zernio.com/v2";
 
 function apiKey(): string {
   const key = process.env.ZERNIO_API_KEY;
@@ -25,29 +25,19 @@ async function zernioFetch(path: string, init: RequestInit = {}) {
   return response;
 }
 
-// Zernio envuelve las respuestas de forma inconsistente entre endpoints (la lista devuelve
-// `{profiles: [...]}`), así que el id se busca tanto en la raíz como en los envoltorios habituales
-// en vez de asumir una sola forma.
-function extractProfileId(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object") return null;
-  const root = payload as Record<string, unknown>;
-  if (typeof root._id === "string") return root._id;
-  for (const key of ["profile", "data"]) {
-    const nested = root[key];
-    if (nested && typeof nested === "object" && typeof (nested as Record<string, unknown>)._id === "string") {
-      return (nested as Record<string, unknown>)._id as string;
-    }
-  }
-  return null;
-}
+type ZernioErrorBody = {
+  error?: {
+    code?: string;
+    retryable?: boolean;
+    details?: { existingProfileId?: string; platformError?: { code?: string | number } };
+  };
+};
 
-/** Último recurso: los nombres son únicos por workspace, así que alcanza para reencontrar el profile. */
 async function findProfileIdByName(name: string): Promise<string | null> {
-  const response = await zernioFetch("/profiles");
+  const response = await zernioFetch(`/profiles?${new URLSearchParams({ name }).toString()}`);
   if (!response.ok) return null;
-  const data = (await response.json().catch(() => null)) as { profiles?: { _id?: string; name?: string }[] } | null;
-  const match = data?.profiles?.find((profile) => profile.name === name);
-  return typeof match?._id === "string" ? match._id : null;
+  const body = (await response.json().catch(() => null)) as { data?: { id?: string; name?: string }[] } | null;
+  return body?.data?.find((profile) => profile.name === name)?.id ?? null;
 }
 
 /**
@@ -59,21 +49,21 @@ export async function ensureZernioProfile(clinicName: string, clinicId: string):
   const profileName = `${clinicName} (${clinicId.slice(-8)})`;
   const response = await zernioFetch("/profiles", {
     method: "POST",
-    headers: { "idempotency-key": `clinic-${clinicId}` },
+    // Clave nueva por pedido: el nombre único ya evita duplicados (409), y una clave fija por clínica
+    // daría 422 si la clínica cambió de nombre entre un intento y otro.
+    headers: { "idempotency-key": randomUUID() },
     body: JSON.stringify({ name: profileName, description: `CRM Vet — clínica ${clinicId}` }),
   });
 
   if (response.ok) {
-    const created = extractProfileId(await response.json().catch(() => null));
-    if (created) return created;
-    const found = await findProfileIdByName(profileName);
-    if (found) return found;
+    const created = (await response.json().catch(() => null)) as { id?: string } | null;
+    if (created?.id) return created.id;
     throw new Error("ZERNIO_PROFILE_MISSING_ID");
   }
 
   if (response.status === 409) {
-    const data = (await response.json().catch(() => null)) as { details?: { existingProfileId?: string } } | null;
-    const existingId = data?.details?.existingProfileId ?? (await findProfileIdByName(profileName));
+    const body = (await response.json().catch(() => null)) as ZernioErrorBody | null;
+    const existingId = body?.error?.details?.existingProfileId ?? (await findProfileIdByName(profileName));
     if (existingId) return existingId;
   }
 
@@ -81,18 +71,26 @@ export async function ensureZernioProfile(clinicName: string, clinicId: string):
 }
 
 /**
- * Pide a Zernio la URL de Embedded Signup de Meta para vincular WhatsApp (modo coexistencia) al
- * profile de la clínica. Al terminar, Meta vuelve a `redirectUrl` con
- * `?connected=whatsapp&profileId=...&accountId=...&username=...` (o sin accountId si el usuario
- * canceló / hubo error).
+ * Pide a Zernio la URL de Embedded Signup de Meta para vincular WhatsApp al profile de la clínica (modo
+ * coexistencia, que es el default de `onboarding`). Al terminar, la persona vuelve a `redirectUrl` con
+ * `connected=whatsapp&accountId=...&connectionId=...`, o con `error=...` y sin accountId si canceló o falló.
  */
 export async function getWhatsappConnectUrl(profileId: string, redirectUrl: string): Promise<string> {
-  const params = new URLSearchParams({ profileId, redirect_url: redirectUrl });
-  const response = await zernioFetch(`/connect/whatsapp?${params.toString()}`);
+  const response = await zernioFetch("/connections", {
+    method: "POST",
+    // `hostedSelection`: si la cuenta de Meta tiene varios números, Zernio muestra el selector. Sin esto,
+    // v2 devuelve a la persona sin cuenta conectada para que el selector lo haga la app.
+    body: JSON.stringify({ platform: "whatsapp", profileId, redirectUrl, hostedSelection: true }),
+  });
   if (!response.ok) throw new Error(`ZERNIO_CONNECT_${response.status}`);
-  const data = (await response.json()) as { authUrl?: string };
-  if (!data.authUrl) throw new Error("ZERNIO_CONNECT_MISSING_AUTH_URL");
-  return data.authUrl;
+  const connection = (await response.json()) as { authUrl?: string; status?: string; accountIds?: string[] };
+  if (connection.authUrl) return connection.authUrl;
+  // Zernio puede reactivar una cuenta que el profile ya tenía, sin pasar por Meta.
+  const accountId = connection.status === "connected" ? connection.accountIds?.[0] : undefined;
+  if (!accountId) throw new Error("ZERNIO_CONNECT_MISSING_AUTH_URL");
+  const callbackUrl = new URL(redirectUrl);
+  callbackUrl.searchParams.set("accountId", accountId);
+  return callbackUrl.toString();
 }
 
 /**
@@ -102,12 +100,9 @@ export async function getWhatsappConnectUrl(profileId: string, redirectUrl: stri
 export async function isWhatsappAccountInProfile(accountId: string, profileId: string): Promise<boolean> {
   const response = await zernioFetch(`/accounts?${new URLSearchParams({ profileId, platform: "whatsapp" }).toString()}`);
   if (!response.ok) throw new Error(`ZERNIO_ACCOUNTS_${response.status}`);
-  const data = (await response.json()) as { accounts?: { _id?: string; platform?: string; profileId?: string | { _id?: string } }[] };
+  const body = (await response.json()) as { data?: { id?: string; platform?: string; profileId?: string }[] };
   return Boolean(
-    data.accounts?.some((account) => {
-      const owner = typeof account.profileId === "string" ? account.profileId : account.profileId?._id;
-      return account._id === accountId && account.platform === "whatsapp" && owner === profileId;
-    })
+    body.data?.some((account) => account.id === accountId && account.platform === "whatsapp" && account.profileId === profileId)
   );
 }
 
@@ -122,59 +117,15 @@ export type ZernioSendResult =
   | { ok: true; messageId: string; conversationId: string | null }
   | { ok: false; retryable: boolean; code: string };
 
-// Errores que no se arreglan reintentando: hay que cambiar algo del lado de Meta/Zernio (plantilla,
-// elegibilidad de Direct Send, número inválido, destinatario que se dio de baja, etc.).
-const PERMANENT_ERROR_CODES = new Set([
-  "TEMPLATE_REQUIRED",
-  "DIRECT_SEND_NOT_ELIGIBLE",
-  "DIRECT_SEND_BLOCKED",
-  "PLATFORM_NOT_SUPPORTED",
-  "recipient_opted_out",
-  "131026",
-  "131030",
-  "131047",
-]);
-
-function stringField(value: unknown): string | null {
-  if (typeof value === "string" && value) return value;
-  if (typeof value === "number") return String(value);
-  return null;
-}
-
-/** Busca un código de error en las formas habituales de respuesta de Zernio (`code`, `error.code`, `platformError.code`). */
-export function extractZernioErrorCode(payload: unknown): string | null {
-  if (!payload || typeof payload !== "object") return null;
-  const root = payload as Record<string, unknown>;
-  const direct = stringField(root.code);
-  if (direct) return direct;
-  for (const key of ["error", "platformError", "details"]) {
-    const nested = root[key];
-    if (nested && typeof nested === "object") {
-      const code = stringField((nested as Record<string, unknown>).code);
-      if (code) return code;
-    }
-  }
-  return null;
-}
-
+/** v2 dice en `error.retryable` si tiene sentido reintentar; el código sirve para el log. */
 function classifyFailure(status: number, payload: unknown): { retryable: boolean; code: string } {
-  const code = extractZernioErrorCode(payload) ?? `HTTP_${status}`;
-  if (PERMANENT_ERROR_CODES.has(code)) return { retryable: false, code };
-  // 429 (límite de ritmo, incluido el 131056 de WhatsApp) y 5xx son transitorios.
-  if (status === 429 || status >= 500 || code === "131056" || code === "DIRECT_SEND_LIMITED") return { retryable: true, code };
-  // Cualquier otro 4xx es un pedido que Zernio/Meta rechaza tal como está: reintentar no cambia nada.
-  return { retryable: false, code };
-}
-
-function extractSendIds(payload: unknown): { messageId: string | null; conversationId: string | null } {
-  if (!payload || typeof payload !== "object") return { messageId: null, conversationId: null };
-  const root = payload as Record<string, unknown>;
-  const data = root.data && typeof root.data === "object" ? (root.data as Record<string, unknown>) : root;
-  const messageIds = Array.isArray(data.messageIds) ? data.messageIds : [];
-  return {
-    messageId: stringField(data.messageId) ?? stringField(messageIds[0]),
-    conversationId: stringField(data.conversationId),
-  };
+  const error = (payload as ZernioErrorBody | null)?.error;
+  const platformCode = error?.details?.platformError?.code;
+  const code = [error?.code ?? `HTTP_${status}`, platformCode].filter(Boolean).join(":");
+  // El intento anterior con la misma clave sigue en curso: el próximo recibe su resultado.
+  if (error?.code === "idempotency_conflict") return { retryable: true, code };
+  // Sin cuerpo de error de Zernio (proxy caído, HTML): solo el límite de ritmo y los 5xx son transitorios.
+  return { retryable: error?.retryable ?? (status === 429 || status >= 500), code };
 }
 
 /**
@@ -182,6 +133,9 @@ function extractSendIds(payload: unknown): { messageId: string | null; conversat
  * - Con la ventana de 24 h abierta y una conversación conocida, responde dentro de esa conversación.
  * - Si no, abre (o reutiliza) la conversación con un mensaje de utilidad por Direct Send de Meta, que
  *   no necesita plantilla aprobada. Es lo que usan los recordatorios de turnos y controles.
+ *
+ * `sendKey` identifica el envío: si un intento se cortó pero el mensaje había salido, el reintento con la
+ * misma clave recibe el resultado original en vez de mandarlo dos veces.
  */
 export async function sendZernioWhatsappText(input: {
   accountId: string;
@@ -189,36 +143,48 @@ export async function sendZernioWhatsappText(input: {
   text: string;
   conversationId: string | null;
   windowOpen: boolean;
+  sendKey: string;
 }): Promise<ZernioSendResult> {
+  const body = JSON.stringify(
+    input.windowOpen && input.conversationId
+      ? { accountId: input.accountId, conversationId: input.conversationId, message: input.text }
+      : { accountId: input.accountId, to: `+${input.phone.replace(/\D/g, "")}`, message: input.text, category: "utility" }
+  );
+  // Zernio rechaza (422) una clave repetida con otro cuerpo, y entre reintentos el cuerpo puede cambiar
+  // (se cerró la ventana de 24 h): por eso el cuerpo forma parte de la clave.
+  const bodyHash = createHash("sha256").update(body).digest("hex").slice(0, 16);
+
   let response: Response;
   try {
-    if (input.windowOpen && input.conversationId) {
-      response = await zernioFetch(`/inbox/conversations/${encodeURIComponent(input.conversationId)}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ accountId: input.accountId, message: input.text }),
-      });
-    } else {
-      response = await zernioFetch("/inbox/conversations", {
-        method: "POST",
-        body: JSON.stringify({
-          accountId: input.accountId,
-          participantId: input.phone.replace(/\D/g, ""),
-          message: input.text,
-          category: "utility",
-        }),
-      });
-    }
+    response = await zernioFetch("/messages", {
+      method: "POST",
+      headers: { "idempotency-key": `${input.sendKey}-${bodyHash}` },
+      body,
+    });
   } catch (error) {
     const code = error instanceof Error ? error.message : "NETWORK_ERROR";
     return { ok: false, retryable: code !== "ZERNIO_NOT_CONFIGURED", code };
   }
 
-  const payload = await response.json().catch(() => null);
+  const payload = (await response.json().catch(() => null)) as { messageId?: string; conversationId?: string } | null;
   if (!response.ok) return { ok: false, ...classifyFailure(response.status, payload) };
+  // Es el id de Meta (`wamid`), el mismo que traen los acuses en `data.object.id`.
+  if (!payload?.messageId) return { ok: false, retryable: false, code: "MISSING_MESSAGE_ID" };
+  return { ok: true, messageId: payload.messageId, conversationId: payload.conversationId ?? input.conversationId };
+}
 
-  const ids = extractSendIds(payload);
-  if (!ids.messageId) return { ok: false, retryable: false, code: "MISSING_MESSAGE_ID" };
-  return { ok: true, messageId: ids.messageId, conversationId: ids.conversationId ?? input.conversationId };
+/**
+ * Lee un mensaje reciente de una conversación. Hace falta cuando el webhook llega recortado
+ * (`dataTruncated`, eventos de más de 10.000 caracteres), que solo trae los ids.
+ */
+export async function getZernioMessage(accountId: string, conversationId: string, messageId: string): Promise<unknown> {
+  const params = new URLSearchParams({ accountId, sort: "sent-desc", limit: "100" });
+  const response = await zernioFetch(`/conversations/${encodeURIComponent(conversationId)}/messages?${params.toString()}`);
+  if (!response.ok) throw new Error(`ZERNIO_MESSAGES_${response.status}`);
+  const body = (await response.json()) as { data?: { id?: string }[] };
+  const message = body.data?.find((item) => item.id === messageId);
+  if (!message) throw new Error("ZERNIO_MESSAGE_NOT_FOUND");
+  return message;
 }
 
 export type ZernioNumberInfo = { phoneNumber: string | null; verifiedName: string | null; status: string | null };
@@ -226,25 +192,43 @@ export type ZernioNumberInfo = { phoneNumber: string | null; verifiedName: strin
 /** Estado en vivo del número conectado (lo lee Zernio directo de Meta). `null` si no se pudo leer. */
 export async function getZernioNumberInfo(accountId: string): Promise<ZernioNumberInfo | null> {
   try {
-    const response = await zernioFetch(`/whatsapp/number-info?${new URLSearchParams({ accountId }).toString()}`);
+    const response = await zernioFetch(`/channels/whatsapp/${encodeURIComponent(accountId)}`);
     if (!response.ok) return null;
-    const data = (await response.json().catch(() => null)) as { phone?: Record<string, unknown> } | null;
-    const phone = data?.phone ?? {};
+    const body = (await response.json().catch(() => null)) as {
+      phone?: { displayPhoneNumber?: string | null; verifiedName?: string | null; status?: string | null } | null;
+    } | null;
     return {
-      phoneNumber: stringField(phone.display_phone_number),
-      verifiedName: stringField(phone.verified_name),
-      status: stringField(phone.status),
+      phoneNumber: body?.phone?.displayPhoneNumber ?? null,
+      verifiedName: body?.phone?.verifiedName ?? null,
+      status: body?.phone?.status ?? null,
     };
   } catch {
     return null;
   }
 }
 
-/** Verifica `X-Zernio-Signature`: HMAC-SHA256 en hex del cuerpo crudo, con el secreto del webhook. */
-export function verifyZernioSignature(rawBody: string, signature: string | null, secret: string): boolean {
-  if (!signature) return false;
-  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
-  const left = Buffer.from(signature.trim().toLowerCase());
-  const right = Buffer.from(expected);
-  return left.length === right.length && timingSafeEqual(left, right);
+/** Un pedido firmado hace más que esto se rechaza, para que nadie pueda reenviar uno viejo capturado. */
+const SIGNATURE_TOLERANCE_SECONDS = 5 * 60;
+
+/**
+ * Verifica la firma de los webhooks v2 (Standard Webhooks): `webhook-signature` trae `v1,` + HMAC-SHA256 en
+ * base64 de `{webhook-id}.{webhook-timestamp}.{cuerpo crudo}`. Un secreto `whsec_` + base64 válido firma con
+ * los bytes decodificados; cualquier otro, con su texto en UTF-8.
+ */
+export function verifyZernioSignature(rawBody: string, headers: Headers, secret: string): boolean {
+  const id = headers.get("webhook-id");
+  const timestamp = headers.get("webhook-timestamp");
+  const signatures = headers.get("webhook-signature");
+  if (!id || !timestamp || !signatures) return false;
+  const age = Math.abs(Date.now() / 1000 - Number(timestamp));
+  if (!(age <= SIGNATURE_TOLERANCE_SECONDS)) return false;
+
+  const encoded = /^whsec_((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(secret)?.[1];
+  const key = encoded ? Buffer.from(encoded, "base64") : Buffer.from(secret, "utf8");
+  const expected = createHmac("sha256", key).update(`${id}.${timestamp}.${rawBody}`).digest();
+  return signatures.split(" ").some((part) => {
+    if (!part.startsWith("v1,")) return false;
+    const received = Buffer.from(part.slice(3), "base64");
+    return received.length === expected.length && timingSafeEqual(received, expected);
+  });
 }
