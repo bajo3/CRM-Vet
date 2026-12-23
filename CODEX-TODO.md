@@ -776,9 +776,9 @@ Supabase respondía "tenant/user not found" (proyecto pausado). Hay que restaura
 - La demo corre sus fechas en semanas enteras desde `/api/cron/keepalive`. Sigue sin reponerse lo que un visitante
   borre o edite.
 - **Zernio migrado a la API v2** (la v1 pierde soporte el 07/03/2027). Ya no hay ninguna llamada a v1.
-  - **Falta (manual, después de desplegar):** correr `npm run zernio:webhook -- https://crm-vet-three.vercel.app` con el
-    mismo `ZERNIO_WEBHOOK_SECRET` de Vercel. El webhook registrado hoy es v1 y esta versión lo rechaza con 401: hasta
-    correrlo no entran mensajes. El script crea el v2, lo prueba y recién ahí borra el v1.
+  - Publicado el 23/12/2026: webhook v2 registrado y probado, v1 borrado. Para volver a registrarlo, correr `npm run zernio:webhook -- https://crm-vet-three.vercel.app` con el
+    mismo `ZERNIO_WEBHOOK_SECRET` de Vercel (no hay copia local: si hace falta, generar uno nuevo, cargarlo en Vercel y
+    redesplegar antes).
   - Un solo id de mensaje: el `wamid` de Meta, que devuelve el envío y traen los webhooks en `data.object.id`. Con ese id
     se deduplican los entrantes y se registran los acuses. `data.zernioMessageId` no se usa.
   - Los envíos llevan `Idempotency-Key`: un reintento automático no manda dos veces. "Reintentar" es un envío nuevo.
